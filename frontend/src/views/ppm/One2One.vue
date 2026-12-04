@@ -321,136 +321,145 @@ function isFlashCsEnabled () {
 </script>
 
 <template>
-  <div class="row">
-    <div class="container">
-      <br>
+  <div class="container">
+    <br>
+    <div class="row">
       <h1>One2one PPM Programmer</h1>
-      <div
-        v-if="internalHex.available"
-        id="internal"
-        class="mlx-internal"
-      >
-        <h2>Internal HEX</h2>
-        <div class="d-flex flex-wrap align-items-start gap-2 mb-3">
-          <div class="mlx-internal-select">
-            <div
-              class="list-group mb-2"
-              role="radiogroup"
+    </div>
+    <div class="row">
+      <div class="col-md-5">
+        <h2>Configuration</h2>
+        <form @submit.prevent>
+          <div
+            id="manualpower"
+            class="form-check"
+          >
+            <input
+              id="checkmanualpower"
+              v-model="manualPower"
+              class="form-check-input"
+              type="checkbox"
+              title="Enable manual power cycling for the bootloader entry."
             >
-              <button
-                v-for="entry in internalHex.slots"
-                :key="entry.slot"
-                type="button"
-                role="radio"
-                :title="entry.label"
-                :aria-checked="internalSlot === entry.slot"
-                class="list-group-item list-group-item-action mlx-internal-label"
-                :class="{ active: internalSlot === entry.slot }"
-                :disabled="internalBusy"
-                @click="selectInternalSlot(entry.slot)"
-              >
-                {{ entry.slot }}: {{ entry.label }}
-              </button>
-            </div>
-            <button
-              class="btn btn-primary"
-              :disabled="internalBusy || internalSlot === null"
-              title="Program the flash with the selected HEX file stored in the MCM firmware."
-              @click="programInternal(OPERATION_PROGRAM)"
+            <label
+              class="form-check-label"
+              for="checkmanualpower"
             >
-              Program
-            </button>
-            <button
-              class="btn btn-primary"
-              :disabled="internalBusy || internalSlot === null"
-              title="Verify the flash against the selected HEX file stored in the MCM firmware."
-              @click="programInternal(OPERATION_VERIFY)"
-            >
-              Verify
-            </button>
+              Manual power cycling
+            </label>
           </div>
           <div
-            v-if="internalResult"
-            :class="['alert', 'mb-0', 'mlx-result-box', internalResult === 'PASS' ? 'alert-success' : 'alert-danger']"
-            role="status"
+            id="broadcast"
+            class="form-check"
           >
-            <div class="mlx-result">
-              {{ internalResult }}
+            <input
+              id="checkEnablebroadcast"
+              v-model="enableBroadcast"
+              class="form-check-input"
+              type="checkbox"
+              title="Enable broadcast programming, in this mode there is no chip feedback or verification."
+            >
+            <label
+              class="form-check-label"
+              for="checkEnablebroadcast"
+            >
+              Broadcast programming
+            </label>
+          </div>
+          <div
+            v-if="enableBroadcast"
+            id="product"
+          >
+            <label for="selectproduct">Product</label>
+            <select
+              id="selectproduct"
+              v-model="selProduct"
+              class="form-select"
+              title="Choose the specific product from the list."
+            >
+              <option
+                disabled
+                value="null"
+              >
+                Please select product
+              </option>
+              <option
+                v-for="product in products"
+                :key="product.projId"
+                :value="product"
+              >
+                {{ product.fullName }}
+              </option>
+            </select>
+          </div>
+          <div
+            id="bitrate"
+            class="form-check"
+          >
+            Bit rate: 300 kbps
+          </div>
+        </form>
+      </div>
+      <div class="col-md-6 offset-md-1">
+        <div
+          v-if="internalHex.available"
+          id="internal"
+          class="mlx-internal mb-4"
+        >
+          <h2>Internal HEX</h2>
+          <div class="d-flex flex-wrap align-items-start gap-2 mb-3">
+            <div class="mlx-internal-select">
+              <div
+                class="list-group mb-2"
+                role="radiogroup"
+              >
+                <button
+                  v-for="entry in internalHex.slots"
+                  :key="entry.slot"
+                  type="button"
+                  role="radio"
+                  :title="entry.label"
+                  :aria-checked="internalSlot === entry.slot"
+                  class="list-group-item list-group-item-action mlx-internal-label"
+                  :class="{ active: internalSlot === entry.slot }"
+                  :disabled="internalBusy"
+                  @click="selectInternalSlot(entry.slot)"
+                >
+                  {{ entry.slot }}: {{ entry.label }}
+                </button>
+              </div>
+              <button
+                class="btn btn-primary"
+                :disabled="internalBusy || internalSlot === null"
+                title="Program the flash with the selected HEX file stored in the MCM firmware."
+                @click="programInternal(OPERATION_PROGRAM)"
+              >
+                Program
+              </button>
+              <button
+                class="btn btn-primary"
+                :disabled="internalBusy || internalSlot === null"
+                title="Verify the flash against the selected HEX file stored in the MCM firmware."
+                @click="programInternal(OPERATION_VERIFY)"
+              >
+                Verify
+              </button>
+            </div>
+            <div
+              v-if="internalResult"
+              :class="['alert', 'mb-0', 'mlx-result-box', internalResult === 'PASS' ? 'alert-success' : 'alert-danger']"
+              role="status"
+            >
+              <div class="mlx-result">
+                {{ internalResult }}
+              </div>
             </div>
           </div>
         </div>
-      </div>
-      <h2>Configuration</h2>
-      <form @submit.prevent>
         <div
-          id="manualpower"
-          class="form-check"
+          id="flash"
+          class="mlx-section"
         >
-          <input
-            id="checkmanualpower"
-            v-model="manualPower"
-            class="form-check-input"
-            type="checkbox"
-            title="Enable manual power cycling for the bootloader entry."
-          >
-          <label
-            class="form-check-label"
-            for="checkmanualpower"
-          >
-            Manual power cycling
-          </label>
-        </div>
-        <div
-          id="broadcast"
-          class="form-check"
-        >
-          <input
-            id="checkEnablebroadcast"
-            v-model="enableBroadcast"
-            class="form-check-input"
-            type="checkbox"
-            title="Enable broadcast programming, in this mode there is no chip feedback or verification."
-          >
-          <label
-            class="form-check-label"
-            for="checkEnablebroadcast"
-          >
-            Broadcast programming
-          </label>
-        </div>
-        <div
-          v-if="enableBroadcast"
-          id="product"
-        >
-          <label for="selectproduct">Product</label>
-          <select
-            id="selectproduct"
-            v-model="selProduct"
-            class="form-select"
-            title="Choose the specific product from the list."
-          >
-            <option
-              disabled
-              value="null"
-            >
-              Please select product
-            </option>
-            <option
-              v-for="product in products"
-              :key="product.projId"
-              :value="product"
-            >
-              {{ product.fullName }}
-            </option>
-          </select>
-        </div>
-        <div
-          id="bitrate"
-          class="form-check"
-        >
-          Bit rate: 300 kbps
-        </div>
-        <div id="flash">
           <h2>Flash</h2>
           <input
             type="file"
@@ -479,6 +488,7 @@ function isFlashCsEnabled () {
         <div
           v-if="isFlashCsEnabled()"
           id="flash_cs"
+          class="mlx-section"
         >
           <h2>Flash CS</h2>
           <input
@@ -505,7 +515,10 @@ function isFlashCsEnabled () {
             Verify
           </button>
         </div>
-        <div id="eeprom">
+        <div
+          id="eeprom"
+          class="mlx-section"
+        >
           <h2>EEPROM</h2>
           <input
             type="file"
@@ -531,26 +544,29 @@ function isFlashCsEnabled () {
             Verify
           </button>
         </div>
-      </form>
-      <br>
-      <ProgressBar
-        maximum="100"
-        :value="progbarProgress"
-        precision="0"
-        :is-animated="progbarIsAnimated"
-      />
-      <StatusMessage
-        :is-error="isErrorMsg"
-        :message="errorMsg"
-      />
+      </div>
     </div>
+    <br>
+    <ProgressBar
+      maximum="100"
+      :value="progbarProgress"
+      precision="0"
+      :is-animated="progbarIsAnimated"
+    />
+    <StatusMessage
+      :is-error="isErrorMsg"
+      :message="errorMsg"
+    />
   </div>
 </template>
 
 <style scoped>
   h2 {
     font-size: 1.5rem;
-    margin-top: 0.75rem;
+  }
+
+  .mlx-section {
+    margin-bottom: 0.75rem;
   }
 
   .mlx-file {

@@ -25,6 +25,7 @@
  */
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -33,6 +34,7 @@
 
 #include "sdkconfig.h"
 #include "bus_manager.h"
+#include "internal_hex.h"
 #include "mlx_err.h"
 #include "ppm_err.h"
 #include "ppm_bootloader.h"
@@ -47,6 +49,8 @@ typedef enum vendor_request_bulk_msg_e {
     /* (MCM_VENDOR_REQUEST_BOOTLOADER_PPM << 8) + [0x00..0xFF] */
     PPM_DO_BTL_ACTION = 0x3300,
     PPM_READ_PROJECT_INFO = 0x3301,
+    PPM_DO_BTL_ACTION_INTERNAL = 0x3302,
+    PPM_INTERNAL_HEX_INFO = 0x3303,
     /* MCM_BULK_MSG_ERROR_REPORT = 0xFFFF */
 } vendor_request_bulk_msg_t;
 
@@ -99,6 +103,78 @@ static bool bulk_btl_command_handler(uint16_t command, const uint8_t * data, uin
                                                     ppm_err_to_string(ppmstat));
                     }
 
+                    handled = true;
+                    result = MLX_OK;
+                } else {
+                    result = MLX_FAIL_INV_DATA_LEN;
+                }
+                break;
+
+            case PPM_DO_BTL_ACTION_INTERNAL:
+                /* same request as PPM_DO_BTL_ACTION followed by 1 byte slot number (1..5), but with
+                 * a HEX file embedded in this firmware; the memory field is ignored as an internal
+                 * HEX file is always a flash image */
+                if (datalen == (sizeof(vendor_btl_request_t) + 1u)) {
+                    vendor_btl_request_t *req_data = (vendor_btl_request_t*)data;
+                    uint8_t slot = data[sizeof(vendor_btl_request_t)];
+
+                    ppm_action_t action = PPM_ACT_INVALID;
+                    if (req_data->action == 0) {
+                        action = PPM_ACT_PROGRAM;
+                    } else if (req_data->action == 1) {
+                        action = PPM_ACT_VERIFY;
+                    }
+
+                    ppm_err_t ppmstat = PPM_FAIL_INV_HEX_FILE;
+                    ihexContainer_t * iHex = internal_hex_load(slot);
+                    bool loaded = (iHex != NULL);
+                    if (loaded) {
+                        ESP_LOGI(TAG, "internal HEX slot %u: %s", slot, internal_hex_label(slot));
+                        ppmstat = ppmbtl_doAction(req_data->manpow != 0,
+                                                  req_data->broadcast != 0,
+                                                  req_data->bitrate,
+                                                  PPM_MEM_FLASH,
+                                                  action,
+                                                  iHex);
+                        intelhex_free(iHex);
+                    }
+
+                    if (ppmstat == PPM_OK) {
+                        usb_vendor_bulk_write_response(command, NULL, 0u);
+                    } else if (!loaded) {
+                        usb_vendor_bulk_write_error(command,
+                                                    ppmstat,
+                                                    internal_hex_available(slot) ?
+                                                    "internal HEX file could not be loaded" :
+                                                    "no internal HEX file in this slot");
+                    } else {
+                        usb_vendor_bulk_write_error(command,
+                                                    ppmstat,
+                                                    ppm_err_to_string(ppmstat));
+                    }
+
+                    handled = true;
+                    result = MLX_OK;
+                } else {
+                    result = MLX_FAIL_INV_DATA_LEN;
+                }
+                break;
+
+            case PPM_INTERNAL_HEX_INFO:
+                /* response: number of slots, then per slot 1 byte availability, 1 byte label length
+                 * and the label; never the HEX content */
+                if (datalen == 0u) {
+                    uint8_t response[1u + (INTERNAL_HEX_MAX_SLOTS * (2u + INTERNAL_HEX_MAX_LABEL))] = {0};
+                    size_t pos = 0u;
+                    response[pos++] = INTERNAL_HEX_MAX_SLOTS;
+                    for (uint8_t slot = 1u; slot <= INTERNAL_HEX_MAX_SLOTS; slot++) {
+                        size_t label_len = strnlen(internal_hex_label(slot), INTERNAL_HEX_MAX_LABEL);
+                        response[pos++] = internal_hex_available(slot) ? 1u : 0u;
+                        response[pos++] = (uint8_t)label_len;
+                        memcpy(&response[pos], internal_hex_label(slot), label_len);
+                        pos += label_len;
+                    }
+                    usb_vendor_bulk_write_response(command, response, (uint16_t)pos);
                     handled = true;
                     result = MLX_OK;
                 } else {

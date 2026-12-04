@@ -21,6 +21,7 @@ idf_component_register(
              esp_tinyusb
              esp_timer
              intelhex
+             internal_hex
              json
              lin_master
              mlx_err

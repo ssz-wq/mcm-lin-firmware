@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { EthMcm } from '../../js/ethMcm.js';
+import { withEstimatedProgress } from '../../js/estimatedProgress.js';
 
 import ProgressBar from '../../components/ProgressBar.vue';
 import StatusMessage from '../../components/StatusMessage.vue';
@@ -72,7 +73,8 @@ const products = ref([
 const manualPower = ref(false);
 const enableBroadcast = ref(false);
 const selProduct = ref(null);
-const bitRate = ref(300000);
+// the PPM library always runs at about 300 kbps, other bitrates only break reception
+const bitRate = 300000;
 const flashFile = ref(null);
 const flashCsFile = ref(null);
 const eepromFile = ref(null);
@@ -80,6 +82,11 @@ const errorMsg = ref('');
 const isErrorMsg = ref(false);
 const progbarProgress = ref(0);
 const progbarIsAnimated = ref(false);
+const internalHex = ref({ available: false, slots: [] });
+const internalSlot = ref(null);
+const internalBusy = ref(false);
+const internalResult = ref(''); // '', 'PASS' or 'FAIL'
+const internalDetail = ref('');
 
 let master = null;
 
@@ -194,19 +201,103 @@ function doAction (operation, memory, file) {
     setErrorMessage('Connection opened...', false);
     return getFileContent(file)
       .then((hexfile) => {
-        progbarProgress.value = 15;
         setErrorMessage(`File successfully processed, ${memory} operation in progress...`, false);
         const params = {
           hexfile,
           memory: memory.toLowerCase(),
           manpow: manualPower.value,
-          bitrate: bitRate.value,
+          bitrate: bitRate,
           project: enableBroadcast.value ? selProduct.value.projId : 0
         };
-        return master.sendTask('bootloader', operation.toLowerCase(), params);
+        return withEstimatedProgress(progbarProgress, 15, 100, `${operation}-${memory}`, 10000, () =>
+          master.sendTask('bootloader', operation.toLowerCase(), params));
       });
   }
 }
+
+function loadInternalHexInfo () {
+  return connectMaster()
+    .then(() => master.sendTask('bootloader', 'internal_info'))
+    .then((response) => {
+      const slots = Array.isArray(response?.slots) ? response.slots : [];
+      internalHex.value = {
+        available: response?.available === true && slots.length > 0,
+        slots
+      };
+      if (slots.length === 1) {
+        internalSlot.value = slots[0].slot;
+      }
+      setErrorMessage('', false);
+    })
+    .catch(() => {
+      // older firmware without internal HEX support, or no connection yet
+      internalHex.value = { available: false, slots: [] };
+      setErrorMessage('', false);
+    });
+}
+
+function selectInternalSlot (slot) {
+  internalSlot.value = slot;
+  internalResult.value = '';
+  internalDetail.value = '';
+}
+
+function internalLabel (slot) {
+  const entry = internalHex.value.slots.find((item) => item.slot === slot);
+  return entry ? entry.label : '';
+}
+
+function internalAction (slot, operation) {
+  const params = {
+    internal: true,
+    slot,
+    memory: 'flash',
+    manpow: manualPower.value,
+    bitrate: bitRate,
+    project: 0
+  };
+  return master.sendTask('bootloader', operation, params);
+}
+
+function programInternal (operation) {
+  const slot = internalSlot.value;
+  if (slot === null) {
+    setErrorMessage('Please select a HEX file first');
+    return;
+  }
+  const label = internalLabel(slot);
+  const action = operation.toLowerCase();
+  const isProgram = operation === OPERATION_PROGRAM;
+  internalBusy.value = true;
+  internalResult.value = '';
+  internalDetail.value = '';
+  progbarIsAnimated.value = true;
+  progbarProgress.value = 0;
+  setErrorMessage(`${isProgram ? 'Programming' : 'Verifying'} ${label}...`, false);
+
+  connectMaster()
+    .then(() => withEstimatedProgress(progbarProgress, 0, 100, `internal-${action}`,
+      isProgram ? 8000 : 2000, () => internalAction(slot, action)))
+    .then(() => {
+      internalResult.value = 'PASS';
+      internalDetail.value = `${label}: ${action} finished successfully`;
+      setErrorMessage(internalDetail.value, false);
+    })
+    .catch((error) => {
+      progbarProgress.value = 0;
+      internalResult.value = 'FAIL';
+      internalDetail.value = `${label}: ${error.message}`;
+      setErrorMessage(internalDetail.value);
+    })
+    .finally(() => {
+      progbarIsAnimated.value = false;
+      internalBusy.value = false;
+    });
+}
+
+onMounted(() => {
+  loadInternalHexInfo();
+});
 
 function isProductSelected () {
   return selProduct.value != null;
@@ -234,6 +325,61 @@ function isFlashCsEnabled () {
     <div class="container">
       <br>
       <h1>One2one PPM Programmer</h1>
+      <div
+        v-if="internalHex.available"
+        id="internal"
+        class="mlx-internal"
+      >
+        <h2>Internal HEX</h2>
+        <div class="d-flex flex-wrap align-items-start gap-2 mb-3">
+          <div class="mlx-internal-select">
+            <div
+              class="list-group mb-2"
+              role="radiogroup"
+            >
+              <button
+                v-for="entry in internalHex.slots"
+                :key="entry.slot"
+                type="button"
+                role="radio"
+                :title="entry.label"
+                :aria-checked="internalSlot === entry.slot"
+                class="list-group-item list-group-item-action mlx-internal-label"
+                :class="{ active: internalSlot === entry.slot }"
+                :disabled="internalBusy"
+                @click="selectInternalSlot(entry.slot)"
+              >
+                {{ entry.slot }}: {{ entry.label }}
+              </button>
+            </div>
+            <button
+              class="btn btn-primary"
+              :disabled="internalBusy || internalSlot === null"
+              title="Program the flash with the selected HEX file stored in the MCM firmware."
+              @click="programInternal(OPERATION_PROGRAM)"
+            >
+              Program
+            </button>
+            <button
+              class="btn btn-primary"
+              :disabled="internalBusy || internalSlot === null"
+              title="Verify the flash against the selected HEX file stored in the MCM firmware."
+              @click="programInternal(OPERATION_VERIFY)"
+            >
+              Verify
+            </button>
+          </div>
+          <div
+            v-if="internalResult"
+            :class="['alert', 'mb-0', 'mlx-result-box', internalResult === 'PASS' ? 'alert-success' : 'alert-danger']"
+            role="status"
+          >
+            <div class="mlx-result">
+              {{ internalResult }}
+            </div>
+          </div>
+        </div>
+      </div>
       <h2>Configuration</h2>
       <form @submit.prevent>
         <div
@@ -298,48 +444,13 @@ function isFlashCsEnabled () {
             </option>
           </select>
         </div>
-        <div id="bitrate">
-          <label for="selectbitrate">Bit rate</label>
-          <select
-            id="selectbitrate"
-            v-model.number="bitRate"
-            class="form-select"
-            title="Choose a bit rate from the available options."
-          >
-            <option
-              selected
-              value="300000"
-            >
-              300 kbps
-            </option>
-            <option value="250000">
-              250 kbps
-            </option>
-            <option value="200000">
-              200 kbps
-            </option>
-            <option value="150000">
-              150 kbps
-            </option>
-            <option value="125000">
-              125 kbps
-            </option>
-            <option value="100000">
-              100 kbps
-            </option>
-            <option value="75000">
-              75 kbps
-            </option>
-            <option value="50000">
-              50 kbps
-            </option>
-            <option value="25000">
-              25 kbps
-            </option>
-          </select>
+        <div
+          id="bitrate"
+          class="form-check"
+        >
+          Bit rate: 300 kbps
         </div>
         <div id="flash">
-          <br>
           <h2>Flash</h2>
           <input
             type="file"
@@ -369,7 +480,6 @@ function isFlashCsEnabled () {
           v-if="isFlashCsEnabled()"
           id="flash_cs"
         >
-          <br>
           <h2>Flash CS</h2>
           <input
             type="file"
@@ -396,7 +506,6 @@ function isFlashCsEnabled () {
           </button>
         </div>
         <div id="eeprom">
-          <br>
           <h2>EEPROM</h2>
           <input
             type="file"
@@ -439,9 +548,44 @@ function isFlashCsEnabled () {
 </template>
 
 <style scoped>
+  h2 {
+    font-size: 1.5rem;
+    margin-top: 0.75rem;
+  }
+
   .mlx-file {
     width: 100%;
     padding: 5px;
-    margin: 5px 0;
+    margin: 2px 0 6px 0;
+  }
+
+  .mlx-internal-select {
+    width: 45ch;
+    max-width: 100%;
+  }
+
+  .mlx-internal-label {
+    font-size: 0.875rem;
+    padding: 0.25rem 0.75rem;
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mlx-result-box {
+    flex: 1 1 5.5rem;
+    max-width: 16rem;
+    padding: 0.25rem;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .mlx-result {
+    font-size: 2rem;
+    font-weight: bold;
+    text-align: center;
   }
 </style>

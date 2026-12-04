@@ -18,6 +18,7 @@
  *
  * @details This file contains the implementations of the websocket handlers.
  */
+#include <stdbool.h>
 #include <string.h>
 #include <fcntl.h>
 
@@ -31,6 +32,7 @@
 
 #include "bus_manager.h"
 #include "device_info.h"
+#include "internal_hex.h"
 #include "lin_master.h"
 #include "mlx_err.h"
 #include "power_ctrl.h"
@@ -239,16 +241,52 @@ static wss_error_code_t wss_btl_handler(const char* function, const cJSON * cons
 
     ESP_LOGI(TAG, "bootloader task received: %s", function);
 
+    if (strcasecmp(function, "internal_info") == 0) {
+        /* report which internal HEX files are embedded, never their content */
+        cJSON_AddBoolToObject(result, "available", internal_hex_any_available());
+        cJSON *slots = cJSON_AddArrayToObject(result, "slots");
+        for (uint8_t slot = 1u; slot <= INTERNAL_HEX_MAX_SLOTS; slot++) {
+            if (internal_hex_available(slot)) {
+                cJSON *entry = cJSON_CreateObject();
+                cJSON_AddNumberToObject(entry, "slot", slot);
+                cJSON_AddStringToObject(entry, "label", internal_hex_label(slot));
+                cJSON_AddItemToArray(slots, entry);
+            }
+        }
+        return WSS_ERR_NONE;
+    }
+
+    bool use_internal = cJSON_IsTrue(cJSON_GetObjectItem(params, "internal"));
+    uint8_t slot = 1u;
+    cJSON *slot_json = cJSON_GetObjectItem(params, "slot");
+    if (cJSON_IsNumber(slot_json)) {
+        double slot_value = cJSON_GetNumberValue(slot_json);
+        slot = ((slot_value >= 1.0) && (slot_value <= (double)INTERNAL_HEX_MAX_SLOTS)) ? (uint8_t)slot_value : 0u;
+    }
+
     (void)busmngr_ReleaseInterface(USER_WIFI, MODE_APPLICATION);
 
     if (busmngr_ClaimInterface(USER_WIFI, MODE_BOOTLOADER) == ESP_OK) {
-        char *hexfile = cJSON_GetObjectItem(params, "hexfile")->valuestring;
-        char *memory_str = cJSON_GetObjectItem(params, "memory")->valuestring;
+        char *hexfile = NULL;
+        ihexContainer_t * iHex = NULL;
+        if (use_internal) {
+            iHex = internal_hex_load(slot);
+        } else {
+            cJSON *hexfile_json = cJSON_GetObjectItem(params, "hexfile");
+            if (cJSON_IsString(hexfile_json)) {
+                hexfile = hexfile_json->valuestring;
+            }
+        }
+        cJSON *memory_json = cJSON_GetObjectItem(params, "memory");
+        const char *memory_str = cJSON_IsString(memory_json) ? memory_json->valuestring : NULL;
+        if (use_internal) {
+            memory_str = "flash";   /* the internal HEX file is always a flash image */
+        }
         cJSON *manpow_json = cJSON_GetObjectItem(params, "manpow");
         cJSON *bitrate_json = cJSON_GetObjectItem(params, "bitrate");
         cJSON *project_json = cJSON_GetObjectItem(params, "project");
 
-        if ((memory_str != NULL) && (hexfile != NULL)) {
+        if ((memory_str != NULL) && ((hexfile != NULL) || (iHex != NULL))) {
             bool manpow = false;
             if (manpow_json != NULL) {
                 manpow = cJSON_IsTrue(manpow_json);
@@ -274,7 +312,9 @@ static wss_error_code_t wss_btl_handler(const char* function, const cJSON * cons
                 action = PPM_ACT_VERIFY;
             }
 
-            ihexContainer_t * iHex = intelhex_read(hexfile, strlen(hexfile));
+            if (!use_internal) {
+                iHex = intelhex_read(hexfile, strlen(hexfile));
+            }
             ppm_err_t ppmstat = ppmbtl_doAction(manpow,
                                                 project != 0x0000,  /* todo pass id */
                                                 bitrate,
@@ -289,6 +329,11 @@ static wss_error_code_t wss_btl_handler(const char* function, const cJSON * cons
                 cJSON_AddStringToObject(result, "message", ppm_err_to_string(ppmstat));
                 retval = WSS_ERR_ALREADY_SET;
             }
+        } else if (use_internal) {
+            cJSON_AddStringToObject(result, "message",
+                                    internal_hex_available(slot) ? "Internal HEX file could not be loaded" :
+                                                                   "No internal HEX file in this slot");
+            retval = WSS_ERR_ALREADY_SET;
         } else {
             cJSON_AddStringToObject(result, "message", "Corrupted request");
             retval = WSS_ERR_ALREADY_SET;

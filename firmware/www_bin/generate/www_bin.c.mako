@@ -5,7 +5,8 @@ def get_object_name_for_file(file):
     return f"{file.name}".replace("-", "_").replace(".", "_")
 
 def get_path_for_file(dist, file):
-    return str(file).replace(str(dist), '')
+    # URI path with forward slashes, also when generated on Windows
+    return '/' + file.relative_to(dist).as_posix()
 %>\
 /**
  * @file

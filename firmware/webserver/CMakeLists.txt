@@ -13,6 +13,7 @@ idf_component_register(
              esp_http_server
              esp_https_server
              esp_timer
+             internal_hex
              json
              lin_master
              mlx_err

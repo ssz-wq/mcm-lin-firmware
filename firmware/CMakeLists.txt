@@ -4,6 +4,7 @@ set(EXTRA_COMPONENT_DIRS
     bus_manager
     device_info
     device_status
+    internal_hex
     mlx_err
     networking
     ota_support

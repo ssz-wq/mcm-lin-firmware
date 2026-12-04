@@ -143,6 +143,56 @@ Response
 }
 ```
 
+#### Internal HEX Files
+
+A firmware built with HEX files in `firmware/internal_hex/` contains up to 5 of them (slots 1..5 in
+alphabetical order of the file names).
+The `program` and `verify` commands use one of them instead of `hexfile` when `internal` is `true`;
+`slot` selects the file (1..5, default 1) and `memory` is then always `flash`. The HEX content is
+never returned.
+
+Request
+
+```json
+{
+  "id": "my_message_id",
+  "type": "command",
+  "payload": {
+    "endpoint": "bootloader",
+    "command": "program",
+    "params": {
+      "internal": true,
+      "slot": <number>,
+      "manpow": <boolean>,
+      "bitrate": <number>
+    }
+  }
+}
+```
+
+Use the command `internal_info` (no parameters) to read which internal HEX files the firmware contains.
+
+Response
+
+```json
+{
+  "id": "my_message_id",
+  "type": "ack",
+  "payload": {
+    "available": <boolean>,
+    "slots": [
+      {
+        "slot": <number>,
+        "label": <string>
+      }
+    ]
+  }
+}
+```
+
+`slots` only lists the slots that hold a file. `label` is the HEX file name without `.hex`, or the first
+line of a `.txt` file with the same name.
+
 ### Power Output
 
 #### Control
